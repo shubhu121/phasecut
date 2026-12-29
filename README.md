@@ -4,7 +4,7 @@ An audio-reactive image sequencer. Play eight photographs like an instrument, st
 
 ![Phasecut running the Afterimage set](demo/editor.jpg)
 
-[Watch the 24-second demo](demo/phasecut.mp4) · [Reference and media credits](#credits)
+[Play Phasecut](https://phasecut.pages.dev/) · [Watch the 24-second demo](demo/phasecut.mp4) · [Reference and media credits](#credits)
 
 ## Start
 
@@ -16,6 +16,17 @@ npm run dev
 ```
 
 For deployment, run `npm run build` and serve `dist/` over HTTPS. `npm run preview` serves the production build locally.
+
+## Push-to-deploy
+
+[Deploy Phasecut](https://github.com/shubhu121/phasecut/actions/workflows/pages.yml) runs the production build and browser tests on pushes to `main`. It publishes only `dist/` to the existing Cloudflare Pages Direct Upload project `phasecut`. Pull requests and other branches do not deploy.
+
+Configure two [GitHub Actions repository secrets](https://github.com/shubhu121/phasecut/settings/secrets/actions) once:
+
+- `CLOUDFLARE_ACCOUNT_ID` — the account containing `phasecut`.
+- `CLOUDFLARE_API_TOKEN` — a [Cloudflare API token](https://dash.cloudflare.com/profile/api-tokens) with **Account → Cloudflare Pages → Edit**, restricted to that account.
+
+Until both are set, the workflow warns and skips publishing. After adding them, run **Actions → Deploy Phasecut → Run workflow** on `main` or push a commit. The publish step skips superseded commits and the final check compares the public HTML with the build.
 
 ## Play
 

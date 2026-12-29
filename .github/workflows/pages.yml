@@ -1,0 +1,70 @@
+name: Deploy Phasecut
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phasecut-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.repository == 'shubhu121/phasecut'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Test playback and export
+        run: |
+          if ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          CHROME="$(command -v google-chrome)" npm test
+      - name: Check production configuration and branch tip
+        id: ready
+        env:
+          HAS_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+          HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          if [[ "$HAS_ACCOUNT" != true || "$HAS_TOKEN" != true ]]; then
+            echo "::warning::Build passed, but publishing is disabled. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Actions secrets, then run this workflow on main."
+            exit 0
+          fi
+          tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Skipping a superseded commit."
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+      - name: Publish to phasecut.pages.dev
+        if: steps.ready.outputs.publish == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4.177.0 pages deploy dist --project-name=phasecut --branch=main --commit-hash="$GITHUB_SHA"
+      - name: Verify public HTML
+        if: steps.ready.outputs.publish == 'true'
+        run: |
+          for delay in 1 2 4 8 16 32; do
+            sleep "$delay"
+            if curl -fsS --max-time 10 "https://phasecut.pages.dev/?release=$GITHUB_SHA" | cmp -s dist/index.html -; then
+              echo "Verified https://phasecut.pages.dev/ at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::The public HTML did not match the build."
+          exit 1
