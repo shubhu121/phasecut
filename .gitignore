@@ -1,0 +1,7 @@
+node_modules
+dist
+renders
+.DS_Store
+.env*
+*.log
+tools/afterimage.mp3
