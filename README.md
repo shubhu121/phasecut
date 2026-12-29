@@ -38,11 +38,29 @@ Until both are set, the workflow warns and skips publishing. After adding them, 
 - Save a portable `.phasecut` project including the media. Use the project menu to reopen it. The session has in-memory undo and redo; save before refreshing.
 - Use the aspect menu to change framing. **Export** saves a PNG of the current preview or an offline video from the start of the sequence, using original track audio. WebCodecs requires HTTPS or localhost. Video uses H.264/AAC MP4 when supported, otherwise VP9 or VP8 with Opus in WebM. Long tracks and high-resolution exports need more memory.
 
-**Keys:** `1–8` select pads · `R` randomizes · `←/→` step · `T` trackers · `F` fullscreen · `?` shortcuts. Some effects produce rapid changes in light and contrast.
+**Keys:** `1–8` select or trigger pads · `R` randomizes · `Shift+R` starts/stops a take · `←/→` step · `T` trackers · `F` fullscreen · `?` shortcuts. Some effects produce rapid changes in light and contrast.
+
+## Arrange a song
+
+Select **Arrange** and seek on the waveform. **Add section** cuts at the displayed beat and copies the current 16 steps into a new independent pattern. From the beginning of the demo, click twice to make Intro, Verse and Drop at beats 1, 17 and 33. Drag a divider or edit **Start beat** to move a cut. Each section restarts at step one and repeats until the next cut.
+
+Select a section and **Edit steps** to change its grid. Choose an existing **Pattern** to reuse it in another section. Edits then affect every linked section; **Make copy** separates the current one. Removing a section preserves its pattern for later use.
+
+## Perform and caption
+
+- **Take:** Start recording from the playhead with the red circle or **Shift+R**. Tap a pad for a one-beat override, change Pad FX, Scene or Audio controls, or drag the image to pan. Recording stops at the track end. Record again to layer changes onto the same take. One undo removes the last pass.
+- **Edit:** Select an event on the four-lane timeline or from the event list. Change its beat and values, adjust the pad or length of a hit, or remove it. Parameter changes hold until another event changes that control. Use the eye to bypass the entire take, including in exports. **Replay** re-enables it and plays from the start.
+- **Titles:** Seek and add a cue, enter text, and set its start beat, duration, typeface, animation, placement, size and color. Click a cue to jump to it. Beat numbers start at 1 and are independent of the grid's step rate. Titles fit within aspect-aware safe margins, with extra room for controls on vertical video.
+
+Projects saved by this version include the arrangement, titles, event data and media. The editor also opens original single-pattern `.phasecut` files. Beat-based edits keep their beat positions if you change tempo or replace the track.
+
+## Share a preset
+
+**Share → Create link** encodes the pattern bank and names, arrangement, timing, effects and framing in a compressed URL fragment. Anyone with the link can read its contents. Titles are opt-in. No images, audio, media filenames, project name or recorded events are included. Open a link with the demo media, or use **Share → Apply link** to keep the files already in your editor. Applying a preset replaces the arrangement and clears any take; undo restores the previous session. For large arrangements or a complete handoff, use **Save** instead.
 
 ## Verify and reproduce
 
-`npm test` launches Chromium, analyzes the demo audio, exercises transport, pad imports, grid edits, undo/redo, project round-trip, aspect changes and both export paths, and probes the resulting video. Install Chromium and FFmpeg (`ffprobe` included); use `CHROME=/path/to/chrome` if the executable is not named `chromium`.
+`npm test` launches Chromium, analyzes the demo audio, exercises the editor and timeline, checks preset privacy and project compatibility, and decodes exported frames to check title timing. Install Chromium and FFmpeg (`ffprobe` included); use `CHROME=/path/to/chrome` if the executable is not named `chromium`.
 
 ```sh
 uv run tools/afterimage.py              # synthesize the original score with FFmpeg

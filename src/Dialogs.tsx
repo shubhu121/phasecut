@@ -51,6 +51,7 @@ export function Keys({ close }: { close: () => void }) {
         'Play / pause': 'Space',
         'Restart track': 'Home',
         'Select image pad': '1 – 8',
+        'Record / stop take': 'Shift + R',
         'Step back / forward': '←  →',
         'Randomize pattern': 'R',
         'Fullscreen preview': 'F',

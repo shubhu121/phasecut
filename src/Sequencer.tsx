@@ -1,12 +1,14 @@
-import { memo, useRef } from 'react'
-import { Eraser, Eye, EyeOff, Grid2x2, Shuffle } from 'lucide-react'
+import { memo, useRef, type ReactNode } from 'react'
+import { Eraser, Eye, EyeOff, Shuffle } from 'lucide-react'
 import { Select, two } from './controls'
-import { clocks, shuffle, type Session } from './project'
+import { clocks, shuffle, writeSteps, type Session } from './project'
 
 type SequenceProps = {
   session: Session
   edit: (patch: Partial<Session>, key?: string) => void
   step: number
+  index: number
+  nav: ReactNode
   selected: number
   choose: (index: number) => void
 }
@@ -15,10 +17,15 @@ export const Sequencer = memo(function Sequencer({
   session,
   edit,
   step,
+  index,
+  nav,
   selected,
   choose,
 }: SequenceProps) {
-  const { scene, pattern, pads } = session
+  const { scene, sequence, pads } = session
+  const pattern = sequence.patterns[index].steps
+  const update = (steps: number[], key?: string) =>
+    edit({ sequence: writeSteps(sequence, index, steps) }, key)
   const paint = useRef<{ on: boolean; id: number } | null>(null)
   const cells = useRef(pattern)
   cells.current = pattern
@@ -28,14 +35,14 @@ export const Sequencer = memo(function Sequencer({
     next[col] = paint.current?.on ? next[col] | bit : next[col] & ~bit
     if (next[col] !== cells.current[col]) {
       cells.current = next
-      edit({ pattern: next }, `paint${paint.current?.id}`)
+      update(next, `paint${paint.current?.id}`)
     }
   }
   return (
     <section className="sequencer">
       <div className="section-heading">
-        <Grid2x2 />
-        <h2>Sequencer</h2>
+        {nav}
+        <span className="pattern-name">{sequence.patterns[index].name || `Pattern ${index + 1}`}</span>
         <span className="counter">
           <b>{two(step + 1)}</b>
           <span>/</span>16
@@ -49,19 +56,11 @@ export const Sequencer = memo(function Sequencer({
           onChange={(clock) => edit({ scene: { ...scene, clock } })}
         />
         <span className="divider" />
-        <button
-          className="quiet"
-          title="Randomize pattern (R)"
-          onClick={() => edit({ pattern: shuffle(pads) })}
-        >
+        <button className="quiet" title="Randomize pattern (R)" onClick={() => update(shuffle(pads))}>
           <Shuffle />
           Randomize
         </button>
-        <button
-          className="quiet"
-          title="Clear pattern"
-          onClick={() => edit({ pattern: pattern.map(() => 0) })}
-        >
+        <button className="quiet" title="Clear pattern" onClick={() => update(pattern.map(() => 0))}>
           <Eraser />
           Clear
         </button>

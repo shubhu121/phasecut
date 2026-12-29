@@ -28,19 +28,26 @@ export function Select<T extends string>({
   values,
   onChange,
   icon,
+  disabled,
 }: {
   name: string
   value: T
   values: readonly T[]
   onChange: (v: T) => void
   icon?: ReactNode
+  disabled?: boolean
 }) {
   return (
     <label className="select" title={name}>
       {icon}
       <span>{value}</span>
       <ChevronDown size={14} />
-      <select value={value} aria-label={name} onChange={(e) => onChange(e.target.value as T)}>
+      <select
+        disabled={disabled}
+        value={value}
+        aria-label={name}
+        onChange={(e) => onChange(e.target.value as T)}
+      >
         {values.map((v) => (
           <option key={v} value={v}>
             {v}
@@ -332,5 +339,51 @@ export function Waveform({
       <canvas ref={el} />
       <i style={{ width: `${(100 * time) / duration}%` }} />
     </div>
+  )
+}
+
+export function NumberField({
+  name,
+  value,
+  min,
+  max,
+  change,
+  step = 1,
+  disabled = false,
+}: {
+  name: string
+  value: number
+  min: number
+  max: number
+  change: (v: number) => void
+  step?: number
+  disabled?: boolean
+}) {
+  const [draft, setDraft] = useState<string>()
+  const commit = () => {
+    if (draft && Number.isFinite(+draft)) {
+      const next = Math.min(max, Math.max(min, +draft))
+      if (next !== value) change(next)
+    }
+    setDraft(undefined)
+  }
+  return (
+    <label className="number-field">
+      {name}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        disabled={disabled}
+        value={draft ?? Number(value.toFixed(3))}
+        aria-label={name}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+        }}
+        onBlur={commit}
+      />
+    </label>
   )
 }

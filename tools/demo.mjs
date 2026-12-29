@@ -120,9 +120,9 @@ async function prepare() {
       effect: fx && i >= 420 ? 'RGB split' : 'Slice',
     }
     s.scene.trackers = t < 2 || (t >= 8 && t < 10) || (t >= 16 && t < 23)
-    s.pattern[10] = t >= 10.9 ? 160 : 32
-    s.pattern[12] = t >= 11.12 ? 192 : 64
-    s.pattern[13] = t >= 11.35 ? 193 : 65
+    s.sequence.patterns[0].steps[10] = t >= 10.9 ? 160 : 32
+    s.sequence.patterns[0].steps[12] = t >= 11.12 ? 192 : 64
+    s.sequence.patterns[0].steps[13] = t >= 11.35 ? 193 : 65
     renderer.draw(live, s, t, single)
     ctx.drawImage(live.canvas, 0, 0)
     if (t >= 2 && t < 4) {

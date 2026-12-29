@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
   ChevronDown,
+  Circle,
   Download,
   File,
   FolderOpen,
@@ -21,7 +22,9 @@ import {
   Repeat2,
   RotateCcw,
   Save,
+  Share2,
   SkipBack,
+  Square,
   Trash2,
   Undo2,
   Upload,
@@ -32,6 +35,8 @@ import { loadTrack, Transport } from './audio'
 import {
   dimensions,
   emptyPad,
+  maxEvents,
+  newSequence,
   openProject,
   picture,
   position,
@@ -39,15 +44,21 @@ import {
   sample,
   saveProject,
   shuffle,
+  writeSteps,
   type Pad,
   type Scene,
   type Session,
+  type TakeEvent,
 } from './project'
 import { Renderer } from './renderer'
+import { addEvent, performanceAt } from './performance'
+import { readPreset, remix } from './presets'
+import { Share } from './Share'
 import { Inspector, Select, timecode, two, Waveform } from './controls'
-import { Sequencer } from './Sequencer'
+import { Timeline, type Mode } from './Timeline'
 import { ExportDialog, Keys, Modal } from './Dialogs'
 import './style.css'
+import './timeline.css'
 
 const transport = new Transport()
 const renderer = new Renderer()
@@ -55,7 +66,10 @@ const root = createRoot(document.getElementById('root')!)
 
 function Editor({ initial }: { initial: Session }) {
   const [session, set] = useState(initial)
-  const { track, scene, pads, pattern } = session
+  const { track, scene, pads, sequence } = session
+  const [mode, view] = useState<Mode>('Sequencer')
+  const [recording, setRecording] = useState(false)
+  const recordKey = useRef('')
   const [selected, select] = useState(0)
   const [solo, focus] = useState<number>()
   const [playing, setPlaying] = useState(false)
@@ -65,7 +79,7 @@ function Editor({ initial }: { initial: Session }) {
   const previousVolume = useRef(80)
   const [full, setFull] = useState(false)
   const [menu, setMenu] = useState(false)
-  const [dialog, show] = useState<'export' | 'keys' | 'rename' | null>(null)
+  const [dialog, show] = useState<'export' | 'keys' | 'rename' | 'share' | null>(null)
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
   const [dragging, drag] = useState(false)
@@ -84,7 +98,10 @@ function Editor({ initial }: { initial: Session }) {
   const projectInput = useRef<HTMLInputElement>(null)
   const importAt = useRef(0)
   const origin = useRef({ x: 0, y: 0 })
-  const { step } = position(session, time)
+  const { step, pattern: index, beat } = position(session, time)
+  const pattern = sequence.patterns[index].steps
+  const performanceState = performanceAt(session, beat)
+  const lit = performanceState.hit == null ? pattern[step] : 1 << performanceState.hit
   const [width, height] = dimensions(scene.ratio, size)
   const duration = track.buffer.duration
   const pad = pads[selected]
@@ -92,7 +109,11 @@ function Editor({ initial }: { initial: Session }) {
 
   const edit = useCallback((patch: Partial<Session>, key = '') => {
     const before = current.current
-    if (!key || key !== group.current || performance.now() > groupEnd.current) {
+    if (
+      !key ||
+      key !== group.current ||
+      (key !== recordKey.current && performance.now() > groupEnd.current)
+    ) {
       past.current.push(before)
       if (past.current.length > 36) past.current.shift()
     }
@@ -102,24 +123,70 @@ function Editor({ initial }: { initial: Session }) {
     const next = { ...before, ...patch }
     current.current = next
     set(next)
-    if (patch.pattern || patch.pads?.some((p, i) => p.muted !== before.pads[i].muted)) focus(undefined)
+    if (
+      patch.sequence ||
+      patch.take ||
+      patch.takeEnabled != null ||
+      patch.pads?.some((p, i) => p.muted !== before.pads[i].muted)
+    )
+      focus(undefined)
   }, [])
+  const capture = useCallback(
+    (event: TakeEvent) => {
+      const before = current.current
+      if (before.take.length >= maxEvents) {
+        setMessage('Take limit reached. Stop and edit or clear the take.')
+        return
+      }
+      const beat = Math.round(((transport.time * before.scene.bpm) / 60) * 10000) / 10000
+      const take = addEvent(before.take, { ...event, beat }, before.scene.bpm / 1800)
+      edit({ take, takeEnabled: true }, recordKey.current)
+      setTime(transport.time)
+    },
+    [edit],
+  )
   const change = (patch: Partial<Pad>, key?: string) => {
+    if (recording) {
+      const { name, src, image, muted, ...style } = patch
+      capture({ kind: 'fx', beat: 0, pad: selected, change: style })
+      return
+    }
     edit({ pads: pads.map((p, i) => (i === selected ? { ...p, ...patch } : p)) }, key && selected + key)
     if (!playing) focus(selected)
   }
-  const configure = (s: Partial<Scene>, key?: string) => edit({ scene: { ...scene, ...s } }, key)
-  const choose = useCallback((i: number) => {
-    select(i)
-    if (!transport.playing) focus(i)
-  }, [])
+  const configure = (s: Partial<Scene>, key?: string) => {
+    if (recording) {
+      const { ratio, bpm, clock, ...change } = s
+      if (Object.keys(change).length) capture({ kind: 'scene', beat: 0, change })
+      return
+    }
+    edit({ scene: { ...scene, ...s } }, key)
+  }
+  const choose = useCallback(
+    (i: number) => {
+      select(i)
+      if (recordKey.current && current.current.pads[i].image) {
+        capture({ kind: 'hit', pad: i, beat: 0, duration: 1 })
+      }
+      if (!transport.playing) focus(i)
+    },
+    [capture],
+  )
   const seek = (t: number) => {
     transport.seek(track, t)
     setTime(transport.time)
     focus(undefined)
   }
+  const finishTake = useCallback(() => {
+    if (!recordKey.current) return
+    recordKey.current = ''
+    group.current = ''
+    setRecording(false)
+    transport.loop(loop)
+  }, [loop])
   const pause = () => {
     transport.pause()
+    finishTake()
     setTime(transport.time)
     setPlaying(false)
   }
@@ -131,6 +198,25 @@ function Editor({ initial }: { initial: Session }) {
     focus(undefined)
     transport.play(track)
     setPlaying(true)
+  }
+  const record = () => {
+    if (recording) {
+      pause()
+      return
+    }
+    view('Take')
+    focus(undefined)
+    recordKey.current = 'take' + performance.now()
+    setRecording(true)
+    if (!session.takeEnabled) edit({ takeEnabled: true }, recordKey.current)
+    transport.loop(false)
+    if (!transport.playing) transport.play(track)
+    setPlaying(true)
+  }
+  const replay = () => {
+    if (!session.takeEnabled) edit({ takeEnabled: true })
+    seek(0)
+    if (!playing) toggle()
   }
   const monitor = (value: number) => {
     if (value > 0) previousVolume.current = value
@@ -144,6 +230,7 @@ function Editor({ initial }: { initial: Session }) {
     setMenu(false)
   }
   const history = (redo = false) => {
+    if (recording) return
     const next = (redo ? future : past).current.pop()
     if (!next) return
     if (next.track !== track) reset()
@@ -188,6 +275,28 @@ function Editor({ initial }: { initial: Session }) {
       'Could not read this Phasecut project.',
     )
   const save = () => handle('Saving project', () => saveProject(session), 'Could not save project.')
+  const apply = useCallback(
+    async (url: string) => {
+      try {
+        const preset = await readPreset(url)
+        if (recordKey.current) return false
+        const next = remix(current.current, preset)
+        transport.pause()
+        transport.seek(next.track, 0)
+        setPlaying(false)
+        setTime(0)
+        select(0)
+        view('Sequencer')
+        show((dialog) => (dialog === 'share' ? null : dialog))
+        edit(next)
+        setMessage('Preset applied · Replace the images or audio to remix')
+        return true
+      } catch {
+        return false
+      }
+    },
+    [edit],
+  )
   const importFiles = async (files: File[], index = selected) => {
     if (!files.length) return
     const project = files.find((f) => f.name.endsWith('.phasecut'))
@@ -211,10 +320,10 @@ function Editor({ initial }: { initial: Session }) {
           nextPads[k] = { ...pads[k], ...item, x: 0, y: 0, muted: false }
         })
         if (nextTrack) reset()
-        const nextPattern = items.length && !pattern.some(Boolean) ? shuffle(nextPads) : pattern
+        const seed = items.length && !sequence.patterns.some((p) => p.steps.some(Boolean))
         edit({
           pads: nextPads,
-          pattern: nextPattern,
+          ...(seed ? { sequence: writeSteps(sequence, index, shuffle(nextPads)) } : {}),
           ...(nextTrack ? { track: nextTrack, scene: { ...scene, bpm: nextTrack.tempo } } : {}),
         })
         if (items.length) choose(index)
@@ -224,10 +333,22 @@ function Editor({ initial }: { initial: Session }) {
     )
   }
   const pickImages = (i: number) => {
+    if (recording) return
     importAt.current = i
     imageInput.current?.click()
   }
 
+  useEffect(() => {
+    const load = () => {
+      if (!location.hash.startsWith('#preset=')) return
+      void apply(location.href).then((ok) => {
+        if (!ok) setMessage('Could not apply this preset link.')
+      })
+    }
+    load()
+    window.addEventListener('hashchange', load)
+    return () => window.removeEventListener('hashchange', load)
+  }, [apply])
   useEffect(() => {
     if (!message) return
     const id = setTimeout(() => setMessage(''), 4000)
@@ -269,11 +390,14 @@ function Editor({ initial }: { initial: Session }) {
     const update = () => {
       setTime(transport.time)
       if (transport.playing) id = requestAnimationFrame(update)
-      else setPlaying(false)
+      else {
+        finishTake()
+        setPlaying(false)
+      }
     }
     update()
     return () => cancelAnimationFrame(id)
-  }, [playing])
+  }, [playing, finishTake])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -285,13 +409,16 @@ function Editor({ initial }: { initial: Session }) {
       const cmd = e.metaKey || e.ctrlKey
       const k = e.key.toLowerCase()
       if (cmd && k === 'z') history(e.shiftKey)
-      else if (cmd && k === 's') void save()
-      else if (cmd || e.altKey) return
+      else if (cmd && k === 's') {
+        if (!recording) void save()
+      } else if (cmd || e.altKey) return
       else if (k === ' ') toggle()
       else if (k === 'home') seek(0)
-      else if (k === 'r') edit({ pattern: shuffle(pads) })
+      else if (k === 'r' && e.shiftKey) {
+        if (!e.repeat) record()
+      } else if (k === 'r' && !recording) edit({ sequence: writeSteps(sequence, index, shuffle(pads)) })
       else if (k === 'f') void fullscreen()
-      else if (k === 't') configure({ trackers: !scene.trackers })
+      else if (k === 't') configure({ trackers: !performanceState.scene.trackers })
       else if (k === 'escape') {
         setMenu(false)
         if (full) void fullscreen()
@@ -321,7 +448,7 @@ function Editor({ initial }: { initial: Session }) {
       className="app"
       onDragOver={(e) => {
         e.preventDefault()
-        if (!busy && !dialog) drag(true)
+        if (!busy && !dialog && !recording) drag(true)
       }}
       onDragLeave={(e) => {
         if (!e.relatedTarget) drag(false)
@@ -329,7 +456,7 @@ function Editor({ initial }: { initial: Session }) {
       onDrop={(e) => {
         e.preventDefault()
         drag(false)
-        if (!busy && !dialog) {
+        if (!busy && !dialog && !recording) {
           const id = (e.target as HTMLElement).closest<HTMLElement>('[data-pad]')?.dataset.pad
           void importFiles(Array.from(e.dataTransfer.files), id == null ? selected : Number(id))
         }
@@ -342,7 +469,12 @@ function Editor({ initial }: { initial: Session }) {
         </div>
         <span className="divider" />
         <div className="project" ref={menuRef}>
-          <button className="project-name" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          <button
+            className="project-name"
+            disabled={recording}
+            aria-expanded={menu}
+            onClick={() => setMenu(!menu)}
+          >
             <span>{session.name}</span>
             <ChevronDown />
           </button>
@@ -355,7 +487,7 @@ function Editor({ initial }: { initial: Session }) {
                     ...initial,
                     name: 'Untitled',
                     pads: pads.map(() => emptyPad()),
-                    pattern: pattern.map(() => 0),
+                    sequence: newSequence(),
                   })
                 }}
               >
@@ -400,7 +532,7 @@ function Editor({ initial }: { initial: Session }) {
           <button
             title="Undo (Ctrl Z)"
             aria-label="Undo"
-            disabled={!past.current.length}
+            disabled={recording || !past.current.length}
             onClick={() => history()}
           >
             <Undo2 />
@@ -408,7 +540,7 @@ function Editor({ initial }: { initial: Session }) {
           <button
             title="Redo (Ctrl Shift Z)"
             aria-label="Redo"
-            disabled={!future.current.length}
+            disabled={recording || !future.current.length}
             onClick={() => history(true)}
           >
             <Redo2 />
@@ -424,7 +556,22 @@ function Editor({ initial }: { initial: Session }) {
           <Keyboard />
         </button>
         <span className="divider end" />
-        <button className="plain save" onClick={save} title="Save project (Ctrl S)">
+        <button
+          className="plain share"
+          disabled={recording}
+          aria-label="Share preset"
+          title="Share preset"
+          onClick={() => show('share')}
+        >
+          <Share2 />
+          <span>Share</span>
+        </button>
+        <button
+          className="plain save"
+          disabled={recording}
+          onClick={save}
+          title="Save project (Ctrl S)"
+        >
           <Save />
           <span>Save</span>
         </button>
@@ -456,7 +603,7 @@ function Editor({ initial }: { initial: Session }) {
                   aria-pressed={selected === i}
                   onClick={() => {
                     choose(i)
-                    if (!p.src) pickImages(i)
+                    if (!p.src && !recording) pickImages(i)
                   }}
                   onDoubleClick={() => {
                     if (p.src) pickImages(i)
@@ -465,9 +612,9 @@ function Editor({ initial }: { initial: Session }) {
                 >
                   {p.src ? <img src={p.src} alt="" draggable="false" /> : <Plus />}
                   <span>{two(i + 1)}</span>
-                  {playing && p.src && !p.muted && (pattern[step] & (1 << i)) !== 0 && <i />}
+                  {playing && p.src && !p.muted && (lit & (1 << i)) !== 0 && <i />}
                 </button>
-                {p.src && (
+                {p.src && !recording && (
                   <button
                     className="remove"
                     title="Remove image"
@@ -475,7 +622,14 @@ function Editor({ initial }: { initial: Session }) {
                     onClick={() => {
                       edit({
                         pads: pads.map((item, j) => (j === i ? emptyPad() : item)),
-                        pattern: pattern.map((v) => v & ~(1 << i)),
+                        sequence: {
+                          ...sequence,
+                          patterns: sequence.patterns.map((p) => ({
+                            ...p,
+                            steps: p.steps.map((v) => v & ~(1 << i)),
+                          })),
+                        },
+                        take: session.take.filter((e) => !('pad' in e) || e.pad !== i),
                       })
                     }}
                   >
@@ -487,6 +641,7 @@ function Editor({ initial }: { initial: Session }) {
           </div>
           <button
             className="import"
+            disabled={recording}
             title="Replace up to 8 images starting at the selected pad"
             onClick={() => pickImages(selected)}
           >
@@ -501,6 +656,7 @@ function Editor({ initial }: { initial: Session }) {
             <div className="spacer" />
             <Select
               name="Aspect ratio"
+              disabled={recording}
               value={scene.ratio}
               values={ratios}
               onChange={(ratio) => configure({ ratio })}
@@ -508,8 +664,8 @@ function Editor({ initial }: { initial: Session }) {
             <button
               title="Toggle trackers (T)"
               aria-label="Frame trackers"
-              aria-pressed={scene.trackers}
-              onClick={() => configure({ trackers: !scene.trackers })}
+              aria-pressed={performanceState.scene.trackers}
+              onClick={() => configure({ trackers: !performanceState.scene.trackers })}
             >
               <Focus />
             </button>
@@ -526,23 +682,23 @@ function Editor({ initial }: { initial: Session }) {
                 ref={preview}
                 aria-label="Live visualizer"
                 onPointerDown={(e) => {
-                  if (full || playing || !pad.image) return
+                  if (full || (!recording && (playing || !pad.image))) return
                   e.currentTarget.setPointerCapture(e.pointerId)
+                  const base = recording ? performanceState.pan : pad
                   origin.current = {
-                    x: e.clientX - pad.x * e.currentTarget.clientWidth,
-                    y: e.clientY - pad.y * e.currentTarget.clientHeight,
+                    x: e.clientX - base.x * e.currentTarget.clientWidth,
+                    y: e.clientY - base.y * e.currentTarget.clientHeight,
                   }
                 }}
                 onPointerMove={(e) => {
                   if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
                   const clamp = (v: number) => Math.min(0.75, Math.max(-0.75, v))
-                  change(
-                    {
-                      x: clamp((e.clientX - origin.current.x) / e.currentTarget.clientWidth),
-                      y: clamp((e.clientY - origin.current.y) / e.currentTarget.clientHeight),
-                    },
-                    'move',
-                  )
+                  const point = {
+                    x: clamp((e.clientX - origin.current.x) / e.currentTarget.clientWidth),
+                    y: clamp((e.clientY - origin.current.y) / e.currentTarget.clientHeight),
+                  }
+                  if (recording) capture({ kind: 'pan', beat: 0, ...point })
+                  else if (!playing) change(point, 'move')
                 }}
                 onDoubleClick={() => {
                   if (!playing) change({ x: 0, y: 0, zoom: 0 })
@@ -567,7 +723,12 @@ function Editor({ initial }: { initial: Session }) {
             </div>
           )}
         </div>
-        <Inspector {...{ pad, scene, change, configure, time, track }} index={selected} />
+        <Inspector
+          {...{ change, configure, time, track }}
+          pad={recording ? performanceState.pads[selected] : pad}
+          scene={recording ? performanceState.scene : scene}
+          index={selected}
+        />
       </div>
       <div className="transport">
         <div className="play-group">
@@ -583,7 +744,17 @@ function Editor({ initial }: { initial: Session }) {
             {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
           </button>
           <button
+            className={`record-trigger ${recording ? 'active' : ''}`}
+            aria-label={recording ? 'Finish recording' : 'Record performance'}
+            title={recording ? 'Stop recording (Shift R)' : 'Record performance (Shift R)'}
+            aria-pressed={recording}
+            onClick={record}
+          >
+            {recording ? <Square fill="currentColor" /> : <Circle fill="currentColor" />}
+          </button>
+          <button
             aria-pressed={loop}
+            disabled={recording}
             aria-label="Loop"
             title="Loop track"
             onClick={() => {
@@ -601,6 +772,7 @@ function Editor({ initial }: { initial: Session }) {
         <span className="divider" />
         <button
           className="track"
+          disabled={recording}
           aria-label="Import audio"
           title={`${track.file.name} · Replace audio`}
           onClick={() => audioInput.current?.click()}
@@ -613,6 +785,7 @@ function Editor({ initial }: { initial: Session }) {
         <label className="tempo">
           <input
             key={scene.bpm}
+            disabled={recording}
             aria-label="Tempo"
             type="number"
             defaultValue={scene.bpm}
@@ -649,7 +822,9 @@ function Editor({ initial }: { initial: Session }) {
           />
         </div>
       </div>
-      <Sequencer {...{ session, edit, step, selected, choose }} />
+      <Timeline
+        {...{ session, edit, selected, choose, time, mode, view, seek, record, recording, replay }}
+      />
       <input
         hidden
         ref={imageInput}
@@ -682,6 +857,7 @@ function Editor({ initial }: { initial: Session }) {
         }}
       />
       {dialog === 'keys' && <Keys close={close} />}
+      {dialog === 'share' && <Share {...{ session, apply, close }} />}
       {dialog === 'export' && <ExportDialog {...{ session, time, solo, close }} />}
       {dialog === 'rename' && (
         <Modal title="Rename project" close={close}>

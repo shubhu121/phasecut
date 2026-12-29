@@ -1,5 +1,7 @@
 import { level } from './audio'
 import { position, type Pad, type Session } from './project'
+import { performanceAt } from './performance'
+import { drawTitles } from './typography'
 
 type Ctx = CanvasRenderingContext2D
 const tau = Math.PI * 2
@@ -204,8 +206,10 @@ export class Renderer {
   }
 
   draw(ctx: Ctx, session: Session, t: number, solo?: number) {
-    const { track, pads, scene, pattern } = session
-    const { step, elapsed, n } = position(session, t)
+    const { track, sequence } = session
+    const { step, elapsed, n, start, section, pattern, beat } = position(session, t)
+    const { pads, scene, hit, pan } = performanceAt(session, beat)
+    const steps = sequence.patterns[pattern].steps
     const { width: w, height: h } = ctx.canvas
     if (this.source.canvas.width !== w || this.source.canvas.height !== h) {
       for (const c of [this.source, this.layer, this.split]) {
@@ -224,11 +228,15 @@ export class Renderer {
     const u = Math.min(w / 1280, h / 720)
     ctx.fillStyle = '#0a0a0b'
     ctx.fillRect(0, 0, w, h)
-    const active = (s: number) =>
-      pads.flatMap((p, i) => (p.image && !p.muted && pattern[s] & (1 << i) ? [i] : []))
-    const current = solo == null ? active(step) : pads[solo]?.image ? [solo] : []
-    const previous = active((step + 15) % 16)
-    const changed = n > 0 && solo == null && current[0] !== previous[0]
+    const active = (mask: number) =>
+      pads.flatMap((p, i) => (p.image && !p.muted && mask & (1 << i) ? [i] : []))
+    const current =
+      solo == null ? active(hit == null ? steps[step] : 1 << hit) : pads[solo]?.image ? [solo] : []
+    const last = section > 0 && n === 0 ? position(session, start - 0.00001) : null
+    const previous = active(
+      last ? sequence.patterns[last.pattern].steps[last.step] : steps[(step + 15) % 16],
+    )
+    const changed = (n > 0 || section > 0) && solo == null && hit == null && current[0] !== previous[0]
     const phase = changed ? Math.max(0, 1 - elapsed / Math.min(0.18, 21 / scene.bpm)) ** 2 : 0
     const transition = scene.transition
     const drawPlane = (index: number, rank: number, alpha: number, background = false) => {
@@ -244,8 +252,8 @@ export class Renderer {
       const z = 1.2 - p.depth * 0.01 + 0.56 * rank
       const focal = 1.75
       const projection = focal / (focal + z - cam[2] * travel * 0.48)
-      const moveX = (cam[0] * travel * 0.21 + wave[0] * 0.046) * projection
-      const moveY = (cam[1] * travel * 0.14 + wave[1] * 0.04) * projection
+      const moveX = (cam[0] * travel * 0.21 + wave[0] * 0.046 + pan.x * 0.5) * projection
+      const moveY = (cam[1] * travel * 0.14 + wave[1] * 0.04 + pan.y * 0.5) * projection
       const punch = kick * 0.15 + (transition === 'Zoom' && !background ? phase * 0.43 : 0)
       const size =
         1 +
@@ -351,5 +359,6 @@ export class Renderer {
       }
       ctx.restore()
     }
+    drawTitles(ctx, sequence.titles, beat)
   }
 }

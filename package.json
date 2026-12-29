@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node tools/test.mjs",
+    "test": "node tools/test.mjs && node tools/timeline.test.mjs",
     "demo": "node tools/demo.mjs"
   },
   "type": "module",
