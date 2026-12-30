@@ -2,6 +2,8 @@
 
 An audio-reactive image sequencer. Play eight photographs like an instrument, stack them in depth on a 16-step grid, and export the performance with sound. It runs locally in your browser.
 
+I’m a **Capy Ambassador**, and I built Phasecut with [Capy.ai](https://capy.ai/).
+
 ![Phasecut running the Afterimage set](demo/editor.jpg)
 
 [Play Phasecut](https://phasecut.pages.dev/) · [Watch the 24-second demo](demo/phasecut.mp4) · [Reference and media credits](#credits)
